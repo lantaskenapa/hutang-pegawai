@@ -1,0 +1,60 @@
+{
+  "entities": {
+    "Employee": {
+      "title": "Employee",
+      "description": "Data pegawai yang memiliki hutang.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Nama lengkap pegawai" },
+        "employeeId": { "type": "string", "description": "ID unik pegawai" },
+        "department": { "type": "string", "description": "Departemen pegawai" },
+        "totalDebt": { "type": "number", "description": "Total hutang berjalan" },
+        "totalPaid": { "type": "number", "description": "Total yang sudah dibayar" },
+        "balance": { "type": "number", "description": "Sisa hutang" },
+        "createdBy": { "type": "string", "description": "UID admin pembuat" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "employeeId", "createdBy"]
+    },
+    "DebtRecord": {
+      "title": "Debt Record",
+      "description": "Catatan penambahan hutang.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "description": "ID dokumen pegawai" },
+        "amount": { "type": "number", "description": "Jumlah hutang" },
+        "description": { "type": "string", "description": "Keterangan hutang" },
+        "date": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "description": "UID admin pembuat" }
+      },
+      "required": ["employeeId", "amount", "date", "createdBy"]
+    },
+    "PaymentRecord": {
+      "title": "Payment Record",
+      "description": "Catatan pembayaran hutang.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "description": "ID dokumen pegawai" },
+        "amount": { "type": "number", "description": "Jumlah bayar" },
+        "description": { "type": "string", "description": "Keterangan bayar" },
+        "date": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "description": "UID admin pembuat" }
+      },
+      "required": ["employeeId", "amount", "date", "createdBy"]
+    }
+  },
+  "firestore": {
+    "/employees/{employeeId}": {
+      "schema": "Employee",
+      "description": "Koleksi data pegawai"
+    },
+    "/employees/{employeeId}/debts/{debtId}": {
+      "schema": "DebtRecord",
+      "description": "Sub-koleksi catatan hutang per pegawai"
+    },
+    "/employees/{employeeId}/payments/{paymentId}": {
+      "schema": "PaymentRecord",
+      "description": "Sub-koleksi catatan pembayaran per pegawai"
+    }
+  }
+}
