@@ -14,7 +14,7 @@ service cloud.firestore {
     //   - totalDebt: number (required)
     //   - totalPaid: number (required)
     //   - balance: number (required)
-    //   - createdBy: string (required) - UID of admin
+    //   - createdBy: string (required)
     //   - createdAt: timestamp (required)
     //
     // Sub-collection: employees/{employeeId}/debts
@@ -36,21 +36,8 @@ service cloud.firestore {
     // ===============================================================
     // Helper Functions
     // ===============================================================
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-
-    function isAdmin() {
-      return isAuthenticated() && 
-        (request.auth.token.email == "lantaskenapaorganizer@gmail.com" && request.auth.token.email_verified == true);
-    }
-
     function hasRequiredFields(fields) {
       return request.resource.data.keys().hasAll(fields);
-    }
-
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
     }
 
     function isValidEmployee(data) {
@@ -58,36 +45,34 @@ service cloud.firestore {
              data.employeeId is string && data.employeeId.size() > 0 &&
              data.totalDebt is number &&
              data.totalPaid is number &&
-             data.balance is number &&
-             data.createdBy == request.auth.uid;
+             data.balance is number;
     }
 
     function isValidRecord(data) {
       return data.amount is number && data.amount > 0 &&
-             data.description is string && data.description.size() < 500 &&
-             data.createdBy == request.auth.uid;
+             data.description is string && data.description.size() < 500;
     }
 
     // ===============================================================
-    // Rules
+    // Rules (Public Access as requested)
     // ===============================================================
 
     match /employees/{employeeId} {
-      allow read: if isAuthenticated();
-      allow create: if isAdmin() && hasRequiredFields(['name', 'employeeId', 'totalDebt', 'totalPaid', 'balance', 'createdBy', 'createdAt']) && isValidEmployee(request.resource.data);
-      allow update: if isAdmin() && isValidEmployee(request.resource.data);
-      allow delete: if isAdmin();
+      allow read: if true;
+      allow create: if hasRequiredFields(['name', 'employeeId', 'totalDebt', 'totalPaid', 'balance', 'createdBy', 'createdAt']) && isValidEmployee(request.resource.data);
+      allow update: if isValidEmployee(request.resource.data);
+      allow delete: if true;
 
       match /debts/{debtId} {
-        allow read: if isAuthenticated();
-        allow create: if isAdmin() && hasRequiredFields(['amount', 'description', 'date', 'createdBy']) && isValidRecord(request.resource.data);
-        allow update, delete: if isAdmin();
+        allow read: if true;
+        allow create: if hasRequiredFields(['amount', 'description', 'date', 'createdBy']) && isValidRecord(request.resource.data);
+        allow update, delete: if true;
       }
 
       match /payments/{paymentId} {
-        allow read: if isAuthenticated();
-        allow create: if isAdmin() && hasRequiredFields(['amount', 'description', 'date', 'createdBy']) && isValidRecord(request.resource.data);
-        allow update, delete: if isAdmin();
+        allow read: if true;
+        allow create: if hasRequiredFields(['amount', 'description', 'date', 'createdBy']) && isValidRecord(request.resource.data);
+        allow update, delete: if true;
       }
     }
   }

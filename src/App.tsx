@@ -17,16 +17,8 @@ import {
   deleteDoc
 } from 'firebase/firestore';
 import { 
-  signInWithPopup, 
-  GoogleAuthProvider, 
-  onAuthStateChanged, 
-  signOut, 
-  User 
-} from 'firebase/auth';
-import { 
   Plus, 
   Search, 
-  LogOut, 
   User as UserIcon, 
   DollarSign, 
   History, 
@@ -46,7 +38,7 @@ import { twMerge } from 'tailwind-merge';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 
-import { db, auth, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType } from './firebase';
 
 // --- Utility ---
 function cn(...inputs: ClassValue[]) {
@@ -175,8 +167,6 @@ const Modal: React.FC<{
 // --- Main App ---
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [isAuthReady, setIsAuthReady] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -186,42 +176,29 @@ export default function App() {
   // Modals
   const [isEmployeeModalOpen, setIsEmployeeModalOpen] = useState(false);
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  const [employeeToDelete, setEmployeeToDelete] = useState<Employee | null>(null);
   const [recordType, setRecordType] = useState<'debt' | 'payment'>('debt');
 
   // Forms
   const [newEmployee, setNewEmployee] = useState({ name: '', employeeId: '', department: '' });
   const [newRecord, setNewRecord] = useState({ amount: '', description: '' });
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (u) => {
-      setUser(u);
-      setIsAuthReady(true);
-    });
-    return () => unsubscribe();
-  }, []);
-
   // Test Connection
   useEffect(() => {
-    if (isAuthReady && user) {
-      const testConnection = async () => {
-        try {
-          await getDocFromServer(doc(db, 'test', 'connection'));
-        } catch (error) {
-          if (error instanceof Error && error.message.includes('the client is offline')) {
-            console.error("Please check your Firebase configuration.");
-          }
+    const testConnection = async () => {
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('the client is offline')) {
+          console.error("Please check your Firebase configuration.");
         }
-      };
-      testConnection();
-    }
-  }, [isAuthReady, user]);
+      }
+    };
+    testConnection();
+  }, []);
 
   useEffect(() => {
-    if (!isAuthReady || !user) {
-      setLoading(false);
-      return;
-    }
-
     const q = query(collection(db, 'employees'), orderBy('createdAt', 'desc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Employee));
@@ -232,7 +209,7 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, [isAuthReady, user]);
+  }, []);
 
   useEffect(() => {
     if (!selectedEmployee) {
@@ -269,20 +246,8 @@ export default function App() {
     };
   }, [selectedEmployee]);
 
-  const handleLogin = async () => {
-    const provider = new GoogleAuthProvider();
-    try {
-      await signInWithPopup(auth, provider);
-    } catch (error) {
-      console.error('Login failed:', error);
-    }
-  };
-
-  const handleLogout = () => signOut(auth);
-
   const handleAddEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
 
     try {
       const path = 'employees';
@@ -291,7 +256,7 @@ export default function App() {
         totalDebt: 0,
         totalPaid: 0,
         balance: 0,
-        createdBy: user.uid,
+        createdBy: 'public_admin',
         createdAt: Timestamp.now()
       });
       setNewEmployee({ name: '', employeeId: '', department: '' });
@@ -303,7 +268,7 @@ export default function App() {
 
   const handleAddRecord = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !selectedEmployee) return;
+    if (!selectedEmployee) return;
 
     const amount = Number(newRecord.amount);
     const path = `employees/${selectedEmployee.id}/${recordType}s`;
@@ -313,7 +278,7 @@ export default function App() {
         amount,
         description: newRecord.description,
         date: Timestamp.now(),
-        createdBy: user.uid
+        createdBy: 'public_admin'
       });
 
       // Update employee totals
@@ -338,13 +303,40 @@ export default function App() {
     }
   };
 
-  const handleDeleteEmployee = async (id: string) => {
-    if (!window.confirm('Hapus data pegawai ini? Semua catatan hutang akan hilang.')) return;
+  const handleDeleteEmployee = async () => {
+    if (!employeeToDelete) return;
     try {
-      await deleteDoc(doc(db, 'employees', id));
-      if (selectedEmployee?.id === id) setSelectedEmployee(null);
+      await deleteDoc(doc(db, 'employees', employeeToDelete.id));
+      if (selectedEmployee?.id === employeeToDelete.id) setSelectedEmployee(null);
+      setIsDeleteConfirmOpen(false);
+      setEmployeeToDelete(null);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `employees/${id}`);
+      handleFirestoreError(error, OperationType.DELETE, `employees/${employeeToDelete.id}`);
+    }
+  };
+
+  const handleDeleteRecord = async (record: Record) => {
+    if (!selectedEmployee) return;
+    if (!window.confirm('Hapus catatan transaksi ini?')) return;
+
+    try {
+      const path = `employees/${selectedEmployee.id}/${record.type}s`;
+      await deleteDoc(doc(db, path, record.id));
+
+      // Update employee totals
+      const empRef = doc(db, 'employees', selectedEmployee.id);
+      const updates: any = {};
+      if (record.type === 'debt') {
+        updates.totalDebt = Math.max(0, selectedEmployee.totalDebt - record.amount);
+        updates.balance = selectedEmployee.balance - record.amount;
+      } else {
+        updates.totalPaid = Math.max(0, selectedEmployee.totalPaid - record.amount);
+        updates.balance = selectedEmployee.balance + record.amount;
+      }
+      await updateDoc(empRef, updates);
+      setSelectedEmployee(prev => prev ? { ...prev, ...updates } : null);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `employees/${selectedEmployee.id}/${record.type}s/${record.id}`);
     }
   };
 
@@ -363,46 +355,10 @@ export default function App() {
     }), { totalDebt: 0, totalPaid: 0, totalBalance: 0 });
   }, [employees]);
 
-  if (!isAuthReady || (user && loading)) {
+  if (loading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <Loader2 className="w-10 h-10 text-indigo-600 animate-spin" />
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-indigo-950 flex items-center justify-center p-4 overflow-hidden relative">
-        {/* Background Accents */}
-        <div className="absolute top-0 left-0 w-full h-full opacity-10 pointer-events-none">
-          <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-indigo-500 rounded-full blur-[120px]" />
-          <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-emerald-500 rounded-full blur-[120px]" />
-        </div>
-
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-white/10 backdrop-blur-xl p-12 rounded-[2.5rem] shadow-2xl max-w-lg w-full border border-white/20 text-center relative z-10"
-        >
-          <div className="w-24 h-24 bg-indigo-500 rounded-3xl flex items-center justify-center mx-auto mb-8 shadow-lg shadow-indigo-500/20 rotate-3">
-            <DollarSign className="w-12 h-12 text-white" />
-          </div>
-          <h1 className="text-4xl font-black text-white mb-4 tracking-tight">Hutang Pegawai Pro</h1>
-          <p className="text-indigo-100/70 mb-10 text-lg font-medium">
-            Kelola pinjaman dan pembayaran karyawan dengan sistem yang terintegrasi dan aman.
-          </p>
-          <button 
-            onClick={handleLogin}
-            className="w-full bg-white text-indigo-950 py-5 rounded-2xl font-bold text-lg hover:bg-indigo-50 transition-all active:scale-[0.98] shadow-xl flex items-center justify-center gap-3"
-          >
-            <img src="https://www.google.com/favicon.ico" className="w-6 h-6" alt="Google" />
-            Masuk dengan Google
-          </button>
-          <p className="mt-8 text-indigo-200/40 text-sm">
-            Hanya administrator yang diizinkan untuk mengelola data.
-          </p>
-        </motion.div>
       </div>
     );
   }
@@ -416,20 +372,13 @@ export default function App() {
             <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-200">
               <DollarSign className="w-6 h-6 text-white" />
             </div>
-            <span className="text-xl font-bold tracking-tight hidden sm:block">Hutang Pegawai Pro</span>
+            <span className="text-xl font-bold tracking-tight hidden sm:block">Hutang Pegawai - Yons Carwash</span>
           </div>
 
           <div className="flex items-center gap-4">
-            <div className="hidden md:flex flex-col items-end mr-2">
-              <span className="text-sm font-bold text-slate-900">{user.displayName}</span>
-              <span className="text-xs text-slate-500">{user.email}</span>
+            <div className="bg-slate-100 px-4 py-2 rounded-xl">
+              <span className="text-sm font-bold text-slate-600 uppercase tracking-wider">Admin Mode</span>
             </div>
-            <button 
-              onClick={handleLogout}
-              className="p-3 hover:bg-red-50 text-slate-400 hover:text-red-600 rounded-xl transition-all"
-            >
-              <LogOut className="w-5 h-5" />
-            </button>
           </div>
         </nav>
 
@@ -523,7 +472,19 @@ export default function App() {
                               <p className="text-sm font-bold text-slate-900">{formatCurrency(emp.balance)}</p>
                               <p className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">SISA HUTANG</p>
                             </div>
-                            <ChevronRight className={cn("w-5 h-5 transition-colors", selectedEmployee?.id === emp.id ? "text-indigo-600" : "text-slate-300")} />
+                            <div className="flex items-center gap-2">
+                              <button 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEmployeeToDelete(emp);
+                                  setIsDeleteConfirmOpen(true);
+                                }}
+                                className="p-2 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all opacity-0 group-hover:opacity-100"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                              <ChevronRight className={cn("w-5 h-5 transition-colors", selectedEmployee?.id === emp.id ? "text-indigo-600" : "text-slate-300")} />
+                            </div>
                           </div>
                         </motion.div>
                       ))
@@ -552,7 +513,10 @@ export default function App() {
                             <UserIcon className="w-8 h-8 text-white" />
                           </div>
                           <button 
-                            onClick={() => handleDeleteEmployee(selectedEmployee.id)}
+                            onClick={() => {
+                              setEmployeeToDelete(selectedEmployee);
+                              setIsDeleteConfirmOpen(true);
+                            }}
                             className="p-2 hover:bg-red-500/20 text-white/40 hover:text-red-400 rounded-lg transition-colors"
                           >
                             <Trash2 className="w-5 h-5" />
@@ -612,9 +576,17 @@ export default function App() {
                               <div className="flex-1 min-w-0">
                                 <div className="flex justify-between items-start mb-1">
                                   <p className="font-bold text-slate-900 truncate">{record.description}</p>
-                                  <p className={cn("font-bold text-sm shrink-0", record.type === 'debt' ? "text-red-600" : "text-emerald-600")}>
-                                    {record.type === 'debt' ? '+' : '-'}{formatCurrency(record.amount)}
-                                  </p>
+                                  <div className="flex items-center gap-3">
+                                    <p className={cn("font-bold text-sm shrink-0", record.type === 'debt' ? "text-red-600" : "text-emerald-600")}>
+                                      {record.type === 'debt' ? '+' : '-'}{formatCurrency(record.amount)}
+                                    </p>
+                                    <button 
+                                      onClick={() => handleDeleteRecord(record)}
+                                      className="p-1 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded transition-all"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
                                 </div>
                                 <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
                                   {format(record.date.toDate(), 'dd MMM yyyy • HH:mm', { locale: id })}
@@ -732,6 +704,37 @@ export default function App() {
               Konfirmasi {recordType === 'debt' ? 'Hutang' : 'Pembayaran'}
             </button>
           </form>
+        </Modal>
+        
+        <Modal
+          isOpen={isDeleteConfirmOpen}
+          onClose={() => setIsDeleteConfirmOpen(false)}
+          title="Konfirmasi Hapus"
+        >
+          <div className="text-center p-4">
+            <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-6">
+              <Trash2 className="w-8 h-8 text-red-600" />
+            </div>
+            <h3 className="text-xl font-bold text-slate-900 mb-2">Hapus Data Pegawai?</h3>
+            <p className="text-slate-500 mb-8">
+              Anda akan menghapus data <span className="font-bold text-slate-900">{employeeToDelete?.name}</span>. 
+              Semua catatan hutang dan pembayaran akan hilang permanen.
+            </p>
+            <div className="flex gap-3">
+              <button 
+                onClick={() => setIsDeleteConfirmOpen(false)}
+                className="flex-1 px-6 py-4 bg-slate-100 text-slate-600 rounded-2xl font-bold hover:bg-slate-200 transition-all"
+              >
+                Batal
+              </button>
+              <button 
+                onClick={handleDeleteEmployee}
+                className="flex-1 px-6 py-4 bg-red-600 text-white rounded-2xl font-bold hover:bg-red-700 transition-all shadow-lg shadow-red-100"
+              >
+                Ya, Hapus
+              </button>
+            </div>
+          </div>
         </Modal>
 
         <style>{`
